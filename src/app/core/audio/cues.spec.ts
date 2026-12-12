@@ -43,4 +43,11 @@ describe('playCue', () => {
     playCue(leave.context, 'leave');
     expect(leave.frequencies[0]).toBeGreaterThan(leave.frequencies[1]);
   });
+
+  it('returns when the chime has ended', () => {
+    const { context } = fakeContext();
+    const end = playCue(context, 'leave');
+    expect(end).toBeGreaterThan(0.3);
+    expect(end).toBeLessThan(0.5);
+  });
 });

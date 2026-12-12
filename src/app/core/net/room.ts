@@ -250,6 +250,7 @@ export class RoomService {
 
   async leave(): Promise<void> {
     forgetRoom();
+    this.audio.playCue('leave');
     await this.sayGoodbye();
     await this.teardown();
   }
@@ -264,6 +265,8 @@ export class RoomService {
   private async teardown(): Promise<void> {
     clearInterval(this.statsTimer);
     clearTimeout(this.searchTimer);
+    // We are the one leaving: the closing connections must not chime as if the others left.
+    if (this.room) this.room.onPeerLeave = () => undefined;
     await this.room?.leave().catch(() => undefined);
     this.room = null;
     this.infoAction = null;

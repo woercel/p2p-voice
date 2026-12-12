@@ -37,6 +37,8 @@ export class AudioEngine {
   private input: MediaStreamAudioSourceNode | null = null;
   private rawStream: MediaStream | null = null;
   private testTone = false;
+  /** Context time at which the last cue has faded out. */
+  private cueEnd = 0;
 
   readonly sendStream = signal<MediaStream | null>(null);
   readonly selfAnalyser = signal<AnalyserNode | null>(null);
@@ -197,7 +199,8 @@ export class AudioEngine {
   }
 
   playCue(cue: Cue): void {
-    if (this.context?.state === 'running') playCue(this.context, cue);
+    if (this.context?.state !== 'running') return;
+    this.cueEnd = Math.max(this.cueEnd, playCue(this.context, cue));
   }
 
   /**
@@ -232,7 +235,18 @@ export class AudioEngine {
     this.sendStream()
       ?.getTracks()
       .forEach((track) => track.stop());
-    await this.context?.close().catch(() => undefined);
+    const context = this.context;
+    if (context) {
+      // A cue still ringing (the own leave chime) gets to finish; the microphone is off already.
+      const ringing = context.state === 'running' ? this.cueEnd - context.currentTime : 0;
+      if (ringing > 0) {
+        context.onstatechange = null;
+        setTimeout(() => void context.close().catch(() => undefined), ringing * 1000);
+      } else {
+        await context.close().catch(() => undefined);
+      }
+    }
+    this.cueEnd = 0;
     this.context = null;
     this.gate = null;
     this.inputGain = null;

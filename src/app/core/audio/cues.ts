@@ -9,10 +9,14 @@ const NOTE_GAP_S = 0.09;
 const NOTE_LENGTH_S = 0.22;
 const PEAK_GAIN = 0.12;
 
-/** Short two-note chime, synthesised so no audio files need to be shipped. */
-export function playCue(context: BaseAudioContext, cue: Cue): void {
+/**
+ * Short two-note chime, synthesised so no audio files need to be shipped.
+ * Returns the context time at which the chime has fully ended.
+ */
+export function playCue(context: BaseAudioContext, cue: Cue): number {
   const start = context.currentTime + 0.01;
-  NOTES[cue].forEach((frequency, index) => {
+  const notes = NOTES[cue];
+  notes.forEach((frequency, index) => {
     const at = start + index * NOTE_GAP_S;
     const oscillator = context.createOscillator();
     oscillator.type = 'sine';
@@ -28,4 +32,5 @@ export function playCue(context: BaseAudioContext, cue: Cue): void {
     oscillator.stop(at + NOTE_LENGTH_S + 0.02);
     oscillator.onended = () => envelope.disconnect();
   });
+  return start + (notes.length - 1) * NOTE_GAP_S + NOTE_LENGTH_S + 0.02;
 }
