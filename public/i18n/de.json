@@ -51,6 +51,8 @@
     "alone": "Noch niemand da. Schick den Einladungslink rum.",
     "searching": "Suche nach anderen im Raum…",
     "offline": "Verbindung verloren. Verbinde neu, sobald du wieder online bist…",
+    "clockBehind": "Die Uhr an deinem Rechner geht {{seconds}} Sekunden nach. Stell sie auf automatisch, sonst kommen Verbindungen zu Neuen vielleicht nicht zustande.",
+    "clockAhead": "Die Uhr an deinem Rechner geht {{seconds}} Sekunden vor. Stell sie auf automatisch, sonst kommen Verbindungen zu Neuen vielleicht nicht zustande.",
     "newGroup": "Neuer Kanal",
     "deleteTitle": "{{name}} löschen?",
     "deleteMessage": "Alle darin landen wieder in der Lobby.",
@@ -74,6 +76,14 @@
     "title": "Einstellungen",
     "close": "Schließen",
     "qualityHint": "Gilt für neue Verbindungen"
+  },
+  "diagnostics": {
+    "title": "Fehlerprotokoll",
+    "hint": "Hält fest, was beim Verbinden passiert, auch über ein Neuladen hinweg. Wenn etwas hakt: kopieren oder speichern und schicken. Enthält Namen und Verbindungsdaten, aber keine Raumlinks.",
+    "copy": "Kopieren",
+    "save": "Speichern",
+    "copied": "Protokoll kopiert",
+    "copyFailed": "Kopieren hat nicht geklappt, speicher es stattdessen."
   },
   "dialog": {
     "cancel": "Abbrechen"

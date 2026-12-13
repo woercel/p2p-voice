@@ -179,3 +179,20 @@
     </mat-button-toggle-group>
   </div>
 </section>
+
+<section class="diagnostics">
+  <div>
+    <span class="label">{{ 'diagnostics.title' | translate }}</span>
+    <p class="hint">{{ 'diagnostics.hint' | translate }}</p>
+  </div>
+  <div class="actions">
+    <button matButton="tonal" (click)="copyLog()">
+      <mat-icon>content_copy</mat-icon>
+      {{ 'diagnostics.copy' | translate }}
+    </button>
+    <button matButton (click)="saveLog()">
+      <mat-icon>download</mat-icon>
+      {{ 'diagnostics.save' | translate }}
+    </button>
+  </div>
+</section>

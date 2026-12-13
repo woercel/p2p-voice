@@ -13,10 +13,13 @@ import {
   snapshot,
 } from '../channels/channel-state';
 import { ChannelPresence, channelCue } from '../channels/channel-cues';
+import { log, shortId } from '../diagnostics/log';
 import { I18n } from '../i18n/language';
 import { Invite, Rendezvous, randomId } from '../invite';
 import { forgetRoom, rememberRoom } from '../last-room';
 import { Settings } from '../settings';
+import { measureClockOffset } from './clock';
+import { formatRelayStatus, installRelaySocketPatches, takeRelayStatus } from './relay-sockets';
 import { installRemoteSdpPatches } from './remote-sdp';
 import { PeerStats, StatsSample, readPeerStats } from './peer-stats';
 import { ExpectedPeer, RosterEntry, dropStale, expectFrom, lostTwin, rosterFor } from './roster';
@@ -38,10 +41,12 @@ const RECONNECT_MS = 15_000;
 const GOODBYE_WAIT_MS = 300;
 /** One peer asking again and again to set up the recording is shown once in this time. */
 const SETUP_REQUEST_QUIET_MS = 60_000;
+/** How often the state of the signalling relays goes into the log. */
+const RELAY_LOG_INTERVAL_MS = 60_000;
 
 const STRATEGIES: Record<
   Rendezvous,
-  () => Promise<{ joinRoom: typeof import('@trystero-p2p/nostr').joinRoom }>
+  () => Promise<{ joinRoom: typeof import('@trystero-p2p/nostr').joinRoom; selfId: string }>
 > = {
   nostr: () => import('@trystero-p2p/nostr'),
   torrent: () => import('@trystero-p2p/torrent'),
@@ -101,6 +106,7 @@ export class RoomService {
   private readonly runtime = new Map<string, PeerRuntime>();
   private statsTimer: ReturnType<typeof setInterval> | undefined;
   private searchTimer: ReturnType<typeof setTimeout> | undefined;
+  private relayLogTimer: ReturnType<typeof setInterval> | undefined;
   private routing = false;
   private routeAgain = false;
   private pollingStats = false;
@@ -117,6 +123,8 @@ export class RoomService {
   readonly searching = signal(false);
   /** The browser says the network is gone; peers drop and come back once it returns. */
   readonly offline = signal(typeof navigator !== 'undefined' && navigator.onLine === false);
+  /** How far our clock is ahead (+) or behind (−) in seconds, measured on joining. */
+  readonly clockOffset = signal<number | null>(null);
   private readonly selectedChannel = signal<string>(LOBBY);
   /** Someone in the room asks us to set up our recording; carries their name. */
   readonly setupRequests = new Subject<string>();
@@ -181,6 +189,7 @@ export class RoomService {
 
   constructor() {
     installRemoteSdpPatches(() => this.settings.bitrate());
+    installRelaySocketPatches();
 
     effect(() => {
       const info = this.ownInfo();
@@ -203,16 +212,27 @@ export class RoomService {
       const room = this.room;
       void this.sayGoodbye().then(() => room?.leave());
     });
-    window?.addEventListener('online', () => this.offline.set(false));
-    window?.addEventListener('offline', () => this.offline.set(true));
+    window?.addEventListener('online', () => {
+      log('net', 'browser online');
+      this.offline.set(false);
+    });
+    window?.addEventListener('offline', () => {
+      log('net', 'browser offline');
+      this.offline.set(true);
+    });
   }
 
   async join(invite: Invite, testTone: boolean): Promise<void> {
     this.status.set('joining');
+    log('room', `joining via ${invite.via}${testTone ? ' with test tone' : ''}`);
+    void this.checkClock();
     try {
       const stream = await this.audio.start(testTone);
-      const { joinRoom } = await STRATEGIES[invite.via]();
-      const room = joinRoom({ appId: APP_ID, password: invite.password }, invite.room);
+      const { joinRoom, selfId } = await STRATEGIES[invite.via]();
+      log('room', `own peer id ${shortId(selfId)}`);
+      const room = joinRoom({ appId: APP_ID, password: invite.password }, invite.room, {
+        onJoinError: ({ peerId, error }) => log('trystero', `${shortId(peerId)}: ${error}`),
+      });
       this.room = room;
 
       this.infoAction = room.makeAction<PeerInfo>('info');
@@ -221,12 +241,12 @@ export class RoomService {
       this.channelAction.onMessage = (message) =>
         this.channelState.update((state) => applyChannelMessage(state, message));
       this.rosterAction = room.makeAction<RosterEntry[]>('roster');
-      this.rosterAction.onMessage = (roster) =>
-        this.expected.update((expected) =>
-          expectFrom(expected, roster, this.peers(), performance.now() + EXPECT_MS),
-        );
+      this.rosterAction.onMessage = (roster, { peerId }) => this.receiveRoster(peerId, roster);
       this.byeAction = room.makeAction<string>('bye');
-      this.byeAction.onMessage = (_, { peerId }) => void this.departing.add(peerId);
+      this.byeAction.onMessage = (_, { peerId }) => {
+        log('peer', `${this.label(peerId)} says goodbye`);
+        this.departing.add(peerId);
+      };
       this.setupAction = room.makeAction<string>('setup');
       this.setupAction.onMessage = (_, { peerId }) => this.receiveSetupRequest(peerId);
 
@@ -235,6 +255,10 @@ export class RoomService {
       room.onPeerStream = (remote, peerId) => this.attachStream(peerId, remote);
 
       this.statsTimer = setInterval(() => void this.pollStats(), STATS_INTERVAL_MS);
+      this.relayLogTimer = setInterval(
+        () => log('relay', formatRelayStatus(takeRelayStatus())),
+        RELAY_LOG_INTERVAL_MS,
+      );
       this.searching.set(true);
       this.searchTimer = setTimeout(() => this.searching.set(false), SEARCH_MS);
       this.invite.set(invite);
@@ -242,13 +266,16 @@ export class RoomService {
       this.joinedAt = performance.now();
       this.audio.playCue('join');
       rememberRoom(invite);
+      log('room', 'joined, looking for others');
     } catch (error) {
+      log('room', `joining failed: ${error instanceof Error ? error.message : String(error)}`);
       await this.teardown();
       throw error;
     }
   }
 
   async leave(): Promise<void> {
+    log('room', 'leaving');
     forgetRoom();
     this.audio.playCue('leave');
     await this.sayGoodbye();
@@ -262,9 +289,39 @@ export class RoomService {
     await Promise.race([sent, new Promise((resolve) => setTimeout(resolve, GOODBYE_WAIT_MS))]);
   }
 
+  private async checkClock(): Promise<void> {
+    const offset = await measureClockOffset();
+    this.clockOffset.set(offset);
+    log(
+      'clock',
+      offset === null
+        ? 'offset unknown'
+        : `own clock is ${Math.abs(offset).toFixed(1)} s ${offset < 0 ? 'behind' : 'ahead of'} the server`,
+    );
+  }
+
+  /** Name and short id, for the log. */
+  private label(peerId: string): string {
+    const name = this.peers().get(peerId)?.name ?? this.expected().get(peerId)?.name;
+    return name ? `${name} (${shortId(peerId)})` : shortId(peerId);
+  }
+
+  private receiveRoster(from: string, roster: RosterEntry[]): void {
+    const before = this.expected();
+    const after = expectFrom(before, roster, this.peers(), performance.now() + EXPECT_MS);
+    this.expected.set(after);
+    const added = [...after.keys()].filter((id) => !before.has(id));
+    if (added.length) {
+      const names = added.map((id) => this.label(id)).join(', ');
+      log('roster', `${this.label(from)} knows ${names}; connecting to them`);
+    }
+  }
+
   private async teardown(): Promise<void> {
     clearInterval(this.statsTimer);
+    clearInterval(this.relayLogTimer);
     clearTimeout(this.searchTimer);
+    if (this.room) log('relay', formatRelayStatus(takeRelayStatus()));
     // We are the one leaving: the closing connections must not chime as if the others left.
     if (this.room) this.room.onPeerLeave = () => undefined;
     await this.room?.leave().catch(() => undefined);
@@ -287,6 +344,7 @@ export class RoomService {
     this.channelState.set(EMPTY_CHANNEL_STATE);
     this.selectedChannel.set(LOBBY);
     this.invite.set(null);
+    this.clockOffset.set(null);
     this.status.set('idle');
   }
 
@@ -344,6 +402,8 @@ export class RoomService {
 
   private welcome(peerId: string, stream: MediaStream): void {
     const announced = this.expected().get(peerId);
+    const how = announced ? (announced.lost ? ' again' : ' (others had named them)') : '';
+    log('peer', `${this.label(peerId)} connected${how}`);
     const settling = performance.now() - this.joinedAt <= JOIN_CUE_QUIET_MS;
     if (!announced && !settling) this.audio.playCue('join');
     if (announced) this.forgetExpected(peerId);
@@ -387,6 +447,7 @@ export class RoomService {
     const runtime = this.runtimeFor(peerId);
     const firstInfo = !runtime.introduced;
     runtime.introduced = true;
+    if (firstInfo) log('peer', `${shortId(peerId)} is ${name ?? 'unnamed'}`);
     if (firstInfo && name) {
       const twin = lostTwin(this.expected(), name);
       if (twin && twin.id !== peerId) this.forgetExpected(twin.id);
@@ -398,6 +459,7 @@ export class RoomService {
 
   private attachStream(peerId: string, stream: MediaStream): void {
     const runtime = this.runtimeFor(peerId);
+    log('peer', `${this.label(peerId)} audio ${runtime.playback ? 'replaced' : 'arrived'}`);
     runtime.playback?.dispose();
     runtime.playback = this.audio.createPlayback(stream);
     this.patchPeer(peerId, { hasAudio: true });
@@ -416,9 +478,11 @@ export class RoomService {
     const dropped = this.runtime.get(peerId)?.unreachable === true;
     const name = peer?.name;
     if (said || !dropped || !peer || !name) {
+      log('peer', `${this.label(peerId)} left${said ? '' : ' without goodbye'}`);
       this.removePeer(peerId);
       return;
     }
+    log('peer', `${this.label(peerId)} dropped; keeping the place for a reconnect`);
     this.removePeer(peerId, false);
     this.expected.update((expected) =>
       new Map(expected).set(peerId, {
@@ -439,6 +503,7 @@ export class RoomService {
     const runtime = this.runtimeFor(peerId);
     const update = () => {
       const state = connection.iceConnectionState;
+      log('ice', `${this.label(peerId)} ${state}`);
       if (state === 'disconnected' || state === 'failed') runtime.unreachable = true;
       else if (state === 'connected' || state === 'completed') runtime.unreachable = false;
     };
@@ -564,6 +629,15 @@ export class RoomService {
     const now = performance.now();
     const { kept, gone } = dropStale(this.expected(), now);
     if (gone.length) {
+      for (const peer of gone) {
+        const who = `${peer.name} (${shortId(peer.id)})`;
+        log(
+          'roster',
+          peer.lost
+            ? `${who} did not come back`
+            : `gave up on ${who}: others see them, but no connection to us came up`,
+        );
+      }
       this.expected.set(kept);
       // Only now is it clear that a dropped peer is not coming back.
       if (gone.some((peer) => peer.lost)) this.audio.playCue('leave');
@@ -594,6 +668,9 @@ export class RoomService {
       const next = new Map(peers);
       updates.forEach((stats, peerId) => {
         const peer = next.get(peerId);
+        if (peer && stats.route && stats.route !== peer.stats?.route) {
+          log('peer', `${this.label(peerId)} route ${stats.route}`);
+        }
         if (peer) next.set(peerId, { ...peer, stats });
       });
       return next;

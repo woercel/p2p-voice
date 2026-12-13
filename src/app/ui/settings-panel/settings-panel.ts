@@ -19,8 +19,10 @@ import {
   OUTPUT_VOLUME_MAX,
   isGateEnabled,
 } from '../../core/audio/levels';
+import { formatLog, logEntries } from '../../core/diagnostics/log';
 import { MuteHotkey } from '../../core/hotkey/mute-hotkey';
 import { I18n, Language } from '../../core/i18n/language';
+import { formatRelayStatus, takeRelayStatus } from '../../core/net/relay-sockets';
 import { RoomService } from '../../core/net/room';
 import { BITRATES, Settings, ThemeMode } from '../../core/settings';
 import { LevelMeter } from '../level-meter/level-meter';
@@ -92,6 +94,37 @@ export class SettingsPanel {
     const previous = this.settings.headphoneMode();
     this.settings.headphoneMode.set(enabled);
     this.reopen(() => this.settings.headphoneMode.set(previous));
+  }
+
+  protected copyLog(): void {
+    navigator.clipboard.writeText(this.logText()).then(
+      () => this.snackBar.open(this.i18n.text('diagnostics.copied'), undefined, { duration: 3000 }),
+      () =>
+        this.snackBar.open(this.i18n.text('diagnostics.copyFailed'), undefined, { duration: 4000 }),
+    );
+  }
+
+  protected saveLog(): void {
+    const url = URL.createObjectURL(new Blob([this.logText()], { type: 'text/plain' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `p2p-voice-log-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.txt`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  /** The log with what helps reading it: when, which browser, how far off the clock is. */
+  private logText(): string {
+    const offset = this.room.clockOffset();
+    return formatLog(logEntries(), [
+      `P2P Voice log, exported ${new Date().toString()}`,
+      `Page: ${location.origin}${location.pathname}`,
+      `Browser: ${navigator.userAgent}`,
+      `Time zone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
+      `Room: ${this.room.status()}, ${this.room.peers().size} connected`,
+      `Clock offset: ${offset === null ? 'unknown' : `${offset.toFixed(1)} s`}`,
+      `Relays now: ${formatRelayStatus(takeRelayStatus(false))}`,
+    ]);
   }
 
   protected openSetup(): void {

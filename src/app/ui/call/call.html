@@ -5,6 +5,13 @@
   </p>
 }
 
+@if (clockWarning(); as warning) {
+  <p class="notice" role="status">
+    <mat-icon>schedule</mat-icon>
+    {{ warning.key | translate: { seconds: warning.seconds } }}
+  </p>
+}
+
 <div class="channels">
   @for (channel of channels(); track channel.id) {
     <app-channel-card

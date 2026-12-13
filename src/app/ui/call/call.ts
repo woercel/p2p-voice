@@ -10,6 +10,7 @@ import { MuteHotkey } from '../../core/hotkey/mute-hotkey';
 import { TranslatePipe } from '@ngx-translate/core';
 import { channelName } from '../../core/i18n/labels';
 import { I18n } from '../../core/i18n/language';
+import { CLOCK_WARN_S } from '../../core/net/clock';
 import { RoomService } from '../../core/net/room';
 import { Settings } from '../../core/settings';
 import { ConfirmData, ConfirmDialog } from '../confirm-dialog/confirm-dialog';
@@ -40,6 +41,16 @@ export class Call {
   protected readonly selfName = computed(
     () => this.settings.name().trim() || this.i18n.text('peer.anonymous'),
   );
+
+  /** A clock this far off keeps some relays from passing on our connection requests. */
+  protected readonly clockWarning = computed(() => {
+    const offset = this.room.clockOffset();
+    if (offset === null || Math.abs(offset) < CLOCK_WARN_S) return null;
+    return {
+      key: offset < 0 ? 'call.clockBehind' : 'call.clockAhead',
+      seconds: Math.round(Math.abs(offset)),
+    };
+  });
 
   protected readonly muteLabel = computed(() =>
     this.i18n.text(this.audio.muted() ? 'dock.unmute' : 'dock.mute', {

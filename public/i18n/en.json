@@ -51,6 +51,8 @@
     "alone": "Nobody else is here yet. Share the invite link.",
     "searching": "Looking for others in the room…",
     "offline": "Connection lost. Reconnecting as soon as you are back online…",
+    "clockBehind": "Your computer's clock is {{seconds}} seconds behind. Set it to automatic, or connections to people who join later may fail.",
+    "clockAhead": "Your computer's clock is {{seconds}} seconds ahead. Set it to automatic, or connections to people who join later may fail.",
     "newGroup": "New channel",
     "deleteTitle": "Delete {{name}}?",
     "deleteMessage": "Everyone in it moves back to the lobby.",
@@ -74,6 +76,14 @@
     "title": "Settings",
     "close": "Close",
     "qualityHint": "Applies to new connections"
+  },
+  "diagnostics": {
+    "title": "Connection log",
+    "hint": "Records what happens while connecting, even across a reload. If something goes wrong: copy or save it and send it over. Contains names and connection details, but no room links.",
+    "copy": "Copy",
+    "save": "Save",
+    "copied": "Log copied",
+    "copyFailed": "Copying did not work, save it instead."
   },
   "dialog": {
     "cancel": "Cancel"
